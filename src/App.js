@@ -1,24 +1,34 @@
-import logo from './logo.svg';
-import './App.css';
+import React, { useState } from "react";
+import Login from "./components/Login";
+import Layout from "./components/Layout";
 
 function App() {
+  const [user, setUser] = useState(null);
+  const [activeTab, setActiveTab] = useState("dashboard");
+
+  if (!user) {
+    return <Login onLoginSuccess={(userData) => setUser(userData)} />;
+  }
+
   return (
-    <div className="App">
-      <header className="App-header">
-        <img src={logo} className="App-logo" alt="logo" />
-        <p>
-          Edit <code>src/App.js</code> and save to reload.
+    <Layout
+      user={user}
+      activeTab={activeTab}
+      onNavigate={(tab) => setActiveTab(tab)}
+      onLogout={() => {
+        setUser(null);
+        setActiveTab("dashboard");
+      }}
+    >
+      <div className="bg-white rounded-xl border border-blue-100 p-6">
+        <h3 className="text-base font-bold text-blue-900">
+          Welcome, {user.username}
+        </h3>
+        <p className="text-sm text-slate-600 mt-1">
+          Role: {user.role} | Active Tab: {activeTab}
         </p>
-        <a
-          className="App-link"
-          href="https://reactjs.org"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          Learn React
-        </a>
-      </header>
-    </div>
+      </div>
+    </Layout>
   );
 }
 
