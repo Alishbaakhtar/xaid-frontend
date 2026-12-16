@@ -7,11 +7,13 @@ import ForgotPassword from "./components/ForgotPassword";
 import Dashboard from "./components/Dashboard";
 import { Sidebar, Footer } from "./components/layout";
 
+const API_BASE_URL =
+  process.env.REACT_APP_API_URL || "http://localhost:5000";
+
 const normalizeUsername = (val) =>
   typeof val === "string" ? val.trim().toLowerCase() : "";
 
 function App() {
-  // Public pages: "welcome" | "about" | "login" | "signup" | "forgot-password"
   const [publicPage, setPublicPage] = useState("welcome");
   const [user, setUser] = useState(null);
   const [activeTab, setActiveTab] = useState("dashboard");
@@ -30,16 +32,29 @@ function App() {
         <Signup
           existingUsernames={registeredUsernames}
           onSignupSuccess={async (signupData) => {
-            // Replace with your backend API call: POST /api/auth/signup
-            const cleanUsername = signupData.username.trim();
-            setRegisteredUsernames((prev) =>
-              prev.some(
-                (u) => normalizeUsername(u) === normalizeUsername(cleanUsername)
-              )
-                ? prev
-                : [...prev, cleanUsername]
-            );
-            setPublicPage("login");
+            const res = await fetch(`${API_BASE_URL}/api/auth/signup`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(signupData),
+            });
+            const data = await res.json();
+            if (!res.ok) {
+              throw new Error(data.message || "Could not create account");
+            }
+
+            const cleanUsername = String(
+              data?.user?.username || signupData.username || ""
+            ).trim();
+            if (cleanUsername) {
+              setRegisteredUsernames((prev) =>
+                prev.some(
+                  (u) =>
+                    normalizeUsername(u) === normalizeUsername(cleanUsername)
+                )
+                  ? prev
+                  : [...prev, cleanUsername]
+              );
+            }
           }}
           onBackToLogin={() => setPublicPage("login")}
           onNavigateToLogin={() => setPublicPage("login")}
@@ -51,11 +66,11 @@ function App() {
     if (publicPage === "forgot-password") {
       return (
         <ForgotPassword
-          onRequestResetCode={async ({ username }) => {
-            const res = await fetch("/api/auth/forgot-password", {
+          onRequestResetCode={async ({ email }) => {
+            const res = await fetch(`${API_BASE_URL}/api/auth/forgot-password`, {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ username }),
+              body: JSON.stringify({ email }),
             });
             const data = await res.json();
             if (!res.ok) {
@@ -63,11 +78,11 @@ function App() {
             }
             return data;
           }}
-          onResetPassword={async ({ username, resetCode, newPassword }) => {
-            const res = await fetch("/api/auth/reset-password", {
+          onResetPassword={async ({ email, resetCode, newPassword }) => {
+            const res = await fetch(`${API_BASE_URL}/api/auth/reset-password`, {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ username, resetCode, newPassword }),
+              body: JSON.stringify({ email, resetCode, newPassword }),
             });
             const data = await res.json();
             if (!res.ok) {
@@ -84,8 +99,20 @@ function App() {
     if (publicPage === "login") {
       return (
         <Login
-          onLoginSuccess={(userData) => {
-            setUser(userData);
+          onLoginSuccess={async ({ username, password }) => {
+            const res = await fetch(`${API_BASE_URL}/api/auth/login`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                username: String(username || "").trim(),
+                password,
+              }),
+            });
+            const data = await res.json();
+            if (!res.ok) {
+              throw new Error(data.message || "Invalid username or password");
+            }
+            setUser(data.user);
             setActiveTab("dashboard");
           }}
           onCreateAccount={() => setPublicPage("signup")}
