@@ -6,6 +6,7 @@ import Signup from "./components/Signup";
 import ForgotPassword from "./components/ForgotPassword";
 import Dashboard from "./components/Dashboard";
 import { Sidebar, Footer } from "./components/layout";
+import Settings from "./components/Settings";
 
 const API_BASE_URL =
   process.env.REACT_APP_API_URL || "http://localhost:5000";
@@ -24,6 +25,7 @@ function App() {
     entry: "Patient Data Entry (Module 1)",
     merging: "2-Dataset Column Merging & EDA",
     xai: "Explainable AI Analysis (Module 3)",
+    settings: "Account Settings",
   };
 
   if (!user) {
@@ -172,7 +174,34 @@ function App() {
         </header>
 
         <main className="flex-1 space-y-5">
-          {activeTab === "dashboard" ? (
+          {activeTab === "settings" ? (
+            <Settings
+              user={user}
+              onChangePassword={async ({
+                username,
+                currentPassword,
+                newPassword,
+              }) => {
+                const res = await fetch(
+                  `${API_BASE_URL}/api/auth/change-password`,
+                  {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      username,
+                      currentPassword,
+                      newPassword,
+                    }),
+                  }
+                );
+                const data = await res.json();
+                if (!res.ok) {
+                  throw new Error(data.message || "Could not change password");
+                }
+                return data;
+              }}
+            />
+          ) : activeTab === "dashboard" ? (
             <Dashboard
               user={user}
               onNavigate={(tab) => setActiveTab(tab)}
