@@ -4,6 +4,7 @@ import AboutPage from "./components/AboutPage";
 import Login from "./components/Login";
 import Signup from "./components/Signup";
 import ForgotPassword from "./components/ForgotPassword";
+import Dashboard from "./components/Dashboard";
 import { Sidebar, Footer } from "./components/layout";
 
 const normalizeUsername = (val) =>
@@ -144,14 +145,21 @@ function App() {
         </header>
 
         <main className="flex-1 space-y-5">
-          <div className="bg-white rounded-xl border border-[#c5d7f2] p-6">
-            <h3 className="text-base font-bold text-[#253b8b]">
-              Welcome, {user?.username}
-            </h3>
-            <p className="text-sm text-slate-600 mt-1">
-              Role: {user?.role || "Doctor"} | Active Tab: {activeTab}
-            </p>
-          </div>
+          {activeTab === "dashboard" ? (
+            <Dashboard
+              user={user}
+              onNavigate={(tab) => setActiveTab(tab)}
+            />
+          ) : (
+            <div className="bg-white rounded-xl border border-[#c5d7f2] p-6">
+              <h3 className="text-base font-bold text-[#253b8b]">
+                {pageTitles[activeTab] || "XAID Module"}
+              </h3>
+              <p className="text-sm text-slate-600 mt-1">
+                Role: {user?.role || "Doctor"} | Active Tab: {activeTab}
+              </p>
+            </div>
+          )}
         </main>
 
         <Footer variant="app" />
