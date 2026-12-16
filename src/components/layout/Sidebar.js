@@ -4,6 +4,7 @@ import { motion } from "framer-motion";
 export default function Sidebar({
   activeTab = "dashboard",
   onNavigate,
+  onOpenSettings,
   onLogout,
 }) {
   const [collapsed, setCollapsed] = useState(false);
@@ -13,9 +14,19 @@ export default function Sidebar({
     { id: "entry", label: "Patient Data Entry" },
   ];
 
+  const isSettingsActive = activeTab === "settings";
+
   const handleTabClick = (id) => {
     if (typeof onNavigate === "function") {
       onNavigate(id);
+    }
+  };
+
+  const handleSettingsClick = () => {
+    if (typeof onOpenSettings === "function") {
+      onOpenSettings();
+    } else if (typeof onNavigate === "function") {
+      onNavigate("settings");
     }
   };
 
@@ -130,8 +141,47 @@ export default function Sidebar({
             </nav>
           </div>
 
-          {/* Bottom Logout Button */}
-          <div className="pt-4 border-t border-white/10">
+          {/* Bottom Actions: Settings Above Logout (Matched Alignment) */}
+          <div className="pt-4 border-t border-white/10 flex flex-col gap-2">
+            <motion.button
+              type="button"
+              whileHover={{ scale: 1.01 }}
+              whileTap={{ scale: 0.97 }}
+              onClick={handleSettingsClick}
+              className={`relative w-full flex items-center justify-center gap-2.5 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer overflow-hidden ${
+                isSettingsActive
+                  ? "text-[#17255a] font-bold shadow-[0_0_20px_rgba(147,197,253,0.65)]"
+                  : "bg-white/10 hover:bg-white/15 border border-white/15 text-white"
+              }`}
+            >
+              {isSettingsActive && (
+                <motion.span
+                  layoutId="activeSidebarGlow"
+                  transition={{
+                    type: "spring",
+                    stiffness: 380,
+                    damping: 30,
+                  }}
+                  className="absolute inset-0 bg-gradient-to-r from-white via-[#eef5ff] to-[#dbeafe] rounded-xl"
+                />
+              )}
+
+              <svg
+                className="relative z-10 w-4 h-4 shrink-0"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <circle cx="12" cy="12" r="3" />
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+              </svg>
+
+              <span className="relative z-10">Settings</span>
+            </motion.button>
+
             <motion.button
               type="button"
               whileHover={{ scale: 1.01 }}
