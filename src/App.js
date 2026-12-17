@@ -7,6 +7,7 @@ import ForgotPassword from "./components/ForgotPassword";
 import Dashboard from "./components/Dashboard";
 import { Sidebar, Footer } from "./components/layout";
 import Settings from "./components/Settings";
+import PatientDataEntry from "./components/PatientDataEntry";
 
 const API_BASE_URL =
   process.env.REACT_APP_API_URL || "http://localhost:5000";
@@ -19,6 +20,7 @@ function App() {
   const [user, setUser] = useState(null);
   const [activeTab, setActiveTab] = useState("dashboard");
   const [registeredUsernames, setRegisteredUsernames] = useState([]);
+  const [dashboardRefreshKey, setDashboardRefreshKey] = useState(0);
 
   const pageTitles = {
     dashboard: "Clinical Dashboard",
@@ -203,8 +205,15 @@ function App() {
             />
           ) : activeTab === "dashboard" ? (
             <Dashboard
+              key={dashboardRefreshKey}
               user={user}
               onNavigate={(tab) => setActiveTab(tab)}
+            />
+          ) : activeTab === "entry" ? (
+            <PatientDataEntry
+              doctorId={user?._id || user?.id || null}
+              onNavigate={(tab) => setActiveTab(tab)}
+              onPatientCreated={() => setDashboardRefreshKey((k) => k + 1)}
             />
           ) : (
             <div className="bg-white rounded-xl border border-[#c5d7f2] p-6">
