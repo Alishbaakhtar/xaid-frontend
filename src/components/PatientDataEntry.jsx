@@ -47,9 +47,11 @@ export default function PatientDataEntry({
   onNavigate,
   onPatientCreated,
   doctorId = null,
+  doctorName = "",
 }) {
   const [patientId, setPatientId] = useState(generatePatientId);
   const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
   const [age, setAge] = useState("");
   const [gender, setGender] = useState("");
   const [occupation, setOccupation] = useState("");
@@ -106,6 +108,11 @@ export default function PatientDataEntry({
     const errors = {};
     const numericAge = Number(age);
 
+    const trimmedEmail = email.trim();
+    if (trimmedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      errors.email = "Please enter a valid patient email address.";
+    }
+
     if (age === "" || Number.isNaN(numericAge) || numericAge < 0 || numericAge > 130) {
       errors.age = "Please enter a valid age between 0 and 130.";
     }
@@ -133,6 +140,7 @@ export default function PatientDataEntry({
   const resetForm = () => {
     setPatientId(generatePatientId());
     setName("");
+    setEmail("");
     setAge("");
     setGender("");
     setOccupation("");
@@ -161,9 +169,13 @@ export default function PatientDataEntry({
     try {
       setSubmitting(true);
 
+      const normalizedEmail = email.trim().toLowerCase();
       const formData = new FormData();
       formData.append("patientId", patientId.trim() || generatePatientId());
       formData.append("name", name.trim());
+      if (normalizedEmail) {
+        formData.append("email", normalizedEmail);
+      }
       formData.append("age", String(Number(age)));
       formData.append("gender", gender.trim());
       formData.append("occupation", occupation.trim());
@@ -181,6 +193,9 @@ export default function PatientDataEntry({
 
       if (doctorId) {
         formData.append("doctorId", doctorId);
+      }
+      if (doctorName && String(doctorName).trim()) {
+        formData.append("doctorName", String(doctorName).trim());
       }
 
       if (labReportFile) {
@@ -298,11 +313,12 @@ export default function PatientDataEntry({
               1. Patient Personal Information
             </h3>
             <p className="text-xs text-slate-500">
-              Age and gender are required fields.
+              Age and gender are required fields. Include email to link the
+              report to a verified Patient Portal account.
             </p>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4">
             <div>
               <label
                 htmlFor="patientId"
@@ -335,6 +351,35 @@ export default function PatientDataEntry({
                 placeholder="e.g. Ayesha Tariq"
                 className="w-full text-sm bg-[#f4f8fc] border border-[#dbe4f0] rounded-xl px-3.5 py-2.5 text-slate-800 focus:outline-none focus:bg-white focus:border-[#0b5ed7]"
               />
+            </div>
+
+            <div>
+              <label
+                htmlFor="patientEmail"
+                className="block text-xs font-semibold text-slate-700 mb-1.5"
+              >
+                Patient Email
+              </label>
+              <input
+                id="patientEmail"
+                type="email"
+                value={email}
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  if (fieldErrors.email) {
+                    setFieldErrors((prev) => ({ ...prev, email: undefined }));
+                  }
+                }}
+                placeholder="e.g. patient@example.com"
+                className={`w-full text-sm bg-[#f4f8fc] border rounded-xl px-3.5 py-2.5 text-slate-800 focus:outline-none focus:bg-white ${
+                  fieldErrors.email
+                    ? "border-rose-400"
+                    : "border-[#dbe4f0] focus:border-[#0b5ed7]"
+                }`}
+              />
+              {fieldErrors.email && (
+                <p className="text-xs text-rose-600 mt-1">{fieldErrors.email}</p>
+              )}
             </div>
 
             <div>

@@ -3,11 +3,14 @@ import WelcomePage from "./components/WelcomePage";
 import AboutPage from "./components/AboutPage";
 import Login from "./components/Login";
 import Signup from "./components/Signup";
+import VerifyEmail from "./components/VerifyEmail";
 import ForgotPassword from "./components/ForgotPassword";
 import Dashboard from "./components/Dashboard";
 import { Sidebar, Footer } from "./components/layout";
 import Settings from "./components/Settings";
 import PatientDataEntry from "./components/PatientDataEntry";
+import PatientPortal from "./components/PatientPortal";
+import AdminDashboard from "./components/AdminDashboard";
 
 const API_BASE_URL =
   process.env.REACT_APP_API_URL || "http://localhost:5000";
@@ -20,10 +23,29 @@ function App() {
   const [user, setUser] = useState(null);
   const [activeTab, setActiveTab] = useState("dashboard");
   const [registeredUsernames, setRegisteredUsernames] = useState([]);
+  const [pendingVerificationEmail, setPendingVerificationEmail] = useState("");
   const [dashboardRefreshKey, setDashboardRefreshKey] = useState(0);
+
+  const role = user?.role || "Doctor";
+  const isPatient = role === "Patient";
+  const isAdmin = role === "Admin";
+
+  const effectiveTab = isPatient
+    ? activeTab === "settings"
+      ? "settings"
+      : "reports"
+    : isAdmin
+    ? activeTab === "settings"
+      ? "settings"
+      : "admin"
+    : activeTab === "admin" || activeTab === "reports"
+    ? "dashboard"
+    : activeTab;
 
   const pageTitles = {
     dashboard: "Clinical Dashboard",
+    admin: "Administration Panel",
+    reports: "My Reports (Patient Portal)",
     entry: "Patient Data Entry (Module 1)",
     merging: "2-Dataset Column Merging & EDA",
     xai: "Explainable AI Analysis (Module 3)",
@@ -31,6 +53,47 @@ function App() {
   };
 
   if (!user) {
+    if (publicPage === "verify-email") {
+      return (
+        <VerifyEmail
+          email={pendingVerificationEmail}
+          onVerifyEmail={async ({ email, code }) => {
+            const res = await fetch(`${API_BASE_URL}/api/auth/verify-email`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ email, code }),
+            });
+            const data = await res.json();
+            if (!res.ok) {
+              throw new Error(data.message || "Could not verify email");
+            }
+            return data;
+          }}
+          onResendCode={async ({ email }) => {
+            const res = await fetch(
+              `${API_BASE_URL}/api/auth/resend-verification`,
+              {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ email }),
+              }
+            );
+            const data = await res.json();
+            if (!res.ok) {
+              throw new Error(data.message || "Could not resend code");
+            }
+            return data;
+          }}
+          onVerified={() => {
+            setPendingVerificationEmail("");
+            setPublicPage("login");
+          }}
+          onBackToLogin={() => setPublicPage("login")}
+          onBackToHome={() => setPublicPage("welcome")}
+        />
+      );
+    }
+
     if (publicPage === "signup") {
       return (
         <Signup
@@ -58,6 +121,15 @@ function App() {
                   ? prev
                   : [...prev, cleanUsername]
               );
+            }
+
+            const emailToVerify = String(
+              data?.user?.email || signupData.email || ""
+            ).trim();
+            setPendingVerificationEmail(emailToVerify);
+
+            if (data?.user?.isEmailVerified !== true) {
+              setPublicPage("verify-email");
             }
           }}
           onBackToLogin={() => setPublicPage("login")}
@@ -104,20 +176,49 @@ function App() {
       return (
         <Login
           onLoginSuccess={async ({ username, password }) => {
+            const cleanIdentifier = String(username || "").trim();
             const res = await fetch(`${API_BASE_URL}/api/auth/login`, {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
-                username: String(username || "").trim(),
+                username: cleanIdentifier,
                 password,
               }),
             });
             const data = await res.json();
+
             if (!res.ok) {
+              if (
+                res.status === 403 &&
+                data?.code === "EMAIL_NOT_VERIFIED"
+              ) {
+                setPendingVerificationEmail(
+                  String(
+                    data.email ||
+                      (cleanIdentifier.includes("@") ? cleanIdentifier : "")
+                  ).trim()
+                );
+                setPublicPage("verify-email");
+                return;
+              }
               throw new Error(data.message || "Invalid username or password");
             }
+
+            if (data?.user && data.user.isEmailVerified === false) {
+              setPendingVerificationEmail(String(data.user.email || "").trim());
+              setPublicPage("verify-email");
+              return;
+            }
+
+            const loggedInRole = data?.user?.role || "Doctor";
             setUser(data.user);
-            setActiveTab("dashboard");
+            setActiveTab(
+              loggedInRole === "Admin"
+                ? "admin"
+                : loggedInRole === "Patient"
+                ? "reports"
+                : "dashboard"
+            );
           }}
           onCreateAccount={() => setPublicPage("signup")}
           onOpenForgotPassword={() => setPublicPage("forgot-password")}
@@ -146,8 +247,23 @@ function App() {
   return (
     <div className="min-h-screen flex bg-[#e8f0fc] text-slate-800">
       <Sidebar
-        activeTab={activeTab}
-        onNavigate={(tab) => setActiveTab(tab)}
+        role={role}
+        activeTab={effectiveTab}
+        onNavigate={(tab) => {
+          if (isPatient && tab !== "reports" && tab !== "settings") {
+            setActiveTab("reports");
+            return;
+          }
+          if (isAdmin && tab !== "admin" && tab !== "settings") {
+            setActiveTab("admin");
+            return;
+          }
+          if (!isAdmin && tab === "admin") {
+            setActiveTab("dashboard");
+            return;
+          }
+          setActiveTab(tab);
+        }}
         onLogout={() => {
           setUser(null);
           setActiveTab("dashboard");
@@ -159,24 +275,28 @@ function App() {
         <header className="bg-white border border-[#c5d7f2] rounded-xl px-6 py-4 mb-6 flex items-center justify-between">
           <div>
             <h2 className="text-lg font-bold text-[#253b8b]">
-              {pageTitles[activeTab] || "XAID Workspace"}
+              {pageTitles[effectiveTab] || "XAID Workspace"}
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
               Logged in as{" "}
               <span className="font-semibold text-slate-700">
                 {user?.username}
               </span>{" "}
-              ({user?.role || "Doctor"})
+              ({role})
             </p>
           </div>
 
           <span className="px-3 py-1 rounded-full text-xs font-semibold bg-[#eef4fd] text-[#253b8b] border border-[#c5d7f2]">
-            XAID Clinical Theme
+            {isAdmin
+              ? "Admin Console"
+              : isPatient
+              ? "Patient Portal"
+              : "XAID Clinical Theme"}
           </span>
         </header>
 
         <main className="flex-1 space-y-5">
-          {activeTab === "settings" ? (
+          {effectiveTab === "settings" ? (
             <Settings
               user={user}
               onChangePassword={async ({
@@ -203,25 +323,30 @@ function App() {
                 return data;
               }}
             />
-          ) : activeTab === "dashboard" ? (
+          ) : isAdmin ? (
+            <AdminDashboard currentUser={user} apiBaseUrl={API_BASE_URL} />
+          ) : isPatient ? (
+            <PatientPortal user={user} />
+          ) : effectiveTab === "dashboard" ? (
             <Dashboard
               key={dashboardRefreshKey}
               user={user}
               onNavigate={(tab) => setActiveTab(tab)}
             />
-          ) : activeTab === "entry" ? (
+          ) : effectiveTab === "entry" ? (
             <PatientDataEntry
               doctorId={user?._id || user?.id || null}
+              doctorName={user?.name || user?.username || ""}
               onNavigate={(tab) => setActiveTab(tab)}
               onPatientCreated={() => setDashboardRefreshKey((k) => k + 1)}
             />
           ) : (
             <div className="bg-white rounded-xl border border-[#c5d7f2] p-6">
               <h3 className="text-base font-bold text-[#253b8b]">
-                {pageTitles[activeTab] || "XAID Module"}
+                {pageTitles[effectiveTab] || "XAID Module"}
               </h3>
               <p className="text-sm text-slate-600 mt-1">
-                Role: {user?.role || "Doctor"} | Active Tab: {activeTab}
+                Role: {role} | Active Tab: {effectiveTab}
               </p>
             </div>
           )}

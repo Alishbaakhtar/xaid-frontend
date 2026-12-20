@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { motion } from "framer-motion";
 
 export default function Sidebar({
+  role = "Doctor",
   activeTab = "dashboard",
   onNavigate,
   onOpenSettings,
@@ -9,10 +10,17 @@ export default function Sidebar({
 }) {
   const [collapsed, setCollapsed] = useState(false);
 
-  const navItems = [
-    { id: "dashboard", label: "Dashboard" },
-    { id: "entry", label: "Patient Data Entry" },
-  ];
+  const normalizedRole = String(role || "Doctor").trim();
+
+  const navItems =
+    normalizedRole === "Admin"
+      ? [{ id: "admin", label: "Admin Panel" }]
+      : normalizedRole === "Patient"
+      ? [{ id: "reports", label: "My Reports" }]
+      : [
+          { id: "dashboard", label: "Dashboard" },
+          { id: "entry", label: "Patient Data Entry" },
+        ];
 
   const isSettingsActive = activeTab === "settings";
 

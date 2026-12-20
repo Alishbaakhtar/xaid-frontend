@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { motion } from "framer-motion";
 
+const ROLE_OPTIONS = ["Doctor", "Patient"];
 const DEFAULT_ROLE = "Doctor";
 const NAME_REGEX = /^[a-zA-Z]+$/;
 const ALPHANUMERIC_REGEX = /^[a-zA-Z0-9]+$/;
@@ -22,10 +23,12 @@ const normalizeUsername = (val) =>
 export default function Signup({
   existingUsernames = [],
   onSignupSuccess,
+  onRequireVerification,
   onBackToLogin,
   onNavigateToLogin,
   onBackToHome,
 }) {
+  const [role, setRole] = useState(DEFAULT_ROLE);
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
   const [username, setUsername] = useState("");
@@ -61,6 +64,13 @@ export default function Signup({
     currentConfirm = confirmPassword
   ) => {
     const trimmed = typeof rawValue === "string" ? rawValue.trim() : "";
+
+    if (fieldName === "role") {
+      if (!ROLE_OPTIONS.includes(trimmed)) {
+        return "Please select a valid role";
+      }
+      return "";
+    }
 
     if (fieldName === "firstName") {
       if (!trimmed) return "Please fill this field";
@@ -153,6 +163,7 @@ export default function Signup({
     const nextErrors = {};
 
     const fieldsToCheck = [
+      ["role", role],
       ["firstName", firstName],
       ["lastName", lastName],
       ["username", username],
@@ -203,22 +214,27 @@ export default function Signup({
 
     setIsSubmitting(true);
     try {
+      const cleanEmail = email.trim().toLowerCase();
       const payload = {
         firstName: firstName.trim(),
         lastName: lastName.trim(),
         username: username.trim(),
-        email: email.trim().toLowerCase(),
+        email: cleanEmail,
         phoneNumber: phoneNumber.trim(),
         password: password.trim(),
-        role: DEFAULT_ROLE,
+        role: ROLE_OPTIONS.includes(role) ? role : DEFAULT_ROLE,
       };
 
+      let result;
       if (typeof onSignupSuccess === "function") {
-        await onSignupSuccess(payload);
+        result = await onSignupSuccess(payload);
       }
 
       setErrors({});
-      setSuccessMessage("Account created successfully. Redirecting to login...");
+      setSuccessMessage(
+        "Account created! A 6-digit verification code has been sent to your email."
+      );
+      setRole(DEFAULT_ROLE);
       setFirstName("");
       setLastName("");
       setUsername("");
@@ -227,7 +243,9 @@ export default function Signup({
       setPassword("");
       setConfirmPassword("");
 
-      goToLogin();
+      if (typeof onRequireVerification === "function") {
+        onRequireVerification(result?.email || cleanEmail);
+      }
     } catch (err) {
       const message =
         err?.message || "Could not create account right now. Please try again.";
@@ -235,25 +253,15 @@ export default function Signup({
 
       setSuccessMessage("");
       if (lower.includes("username")) {
-        setErrors((prev) => ({
-          ...prev,
-          username: message,
-        }));
+        setErrors((prev) => ({ ...prev, username: message }));
       } else if (lower.includes("email")) {
-        setErrors((prev) => ({
-          ...prev,
-          email: message,
-        }));
+        setErrors((prev) => ({ ...prev, email: message }));
       } else if (lower.includes("phone")) {
-        setErrors((prev) => ({
-          ...prev,
-          phoneNumber: message,
-        }));
+        setErrors((prev) => ({ ...prev, phoneNumber: message }));
+      } else if (lower.includes("role")) {
+        setErrors((prev) => ({ ...prev, role: message }));
       } else {
-        setErrors((prev) => ({
-          ...prev,
-          form: message,
-        }));
+        setErrors((prev) => ({ ...prev, form: message }));
       }
     } finally {
       setIsSubmitting(false);
@@ -320,7 +328,6 @@ export default function Signup({
 
   return (
     <div className="min-h-screen relative overflow-hidden bg-gradient-to-br from-[#f5f9ff] via-[#e8f0fc] to-[#d6e5fa] text-slate-800 flex flex-col">
-      {/* Soft Curved Blue Accent Backdrop */}
       <div
         aria-hidden="true"
         className="pointer-events-none absolute -top-24 -right-24 w-[620px] h-[620px] rounded-full bg-[#253b8b]/[0.06]"
@@ -330,7 +337,6 @@ export default function Signup({
         className="pointer-events-none absolute -bottom-32 -left-24 w-[520px] h-[520px] rounded-full bg-[#253b8b]/[0.07]"
       />
 
-      {/* Top Brand Header */}
       <header className="relative z-10 w-full max-w-7xl mx-auto px-6 lg:px-12 pt-5 pb-2 flex items-center justify-between">
         <button
           type="button"
@@ -382,9 +388,7 @@ export default function Signup({
         )}
       </header>
 
-      {/* Main Split Content */}
       <main className="relative z-10 flex-1 max-w-7xl w-full mx-auto px-6 lg:px-12 py-6 lg:py-8 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
-        {/* Left Column: Welcome & Feature Cards */}
         <motion.div
           initial={{ opacity: 0, x: -16 }}
           animate={{ opacity: 1, x: 0 }}
@@ -429,7 +433,6 @@ export default function Signup({
           </div>
         </motion.div>
 
-        {/* Right Column: Sign Up Card */}
         <motion.div
           initial={{ opacity: 0, y: 16 }}
           animate={{ opacity: 1, y: 0 }}
@@ -458,7 +461,8 @@ export default function Signup({
                 Create Account
               </h2>
               <p className="text-xs text-slate-500 mt-1">
-                Register a specialist account for XAID
+                Register a specialist or patient account — email verification
+                required
               </p>
             </div>
 
@@ -481,7 +485,59 @@ export default function Signup({
             )}
 
             <form onSubmit={handleSubmit} noValidate className="space-y-3.5">
-              {/* First Name & Last Name */}
+              <div>
+                <label
+                  htmlFor="signup-role"
+                  className="block text-xs font-semibold text-slate-700 mb-1"
+                >
+                  Account Role
+                </label>
+                <div className="grid grid-cols-2 gap-2.5">
+                  {ROLE_OPTIONS.map((option) => {
+                    const active = role === option;
+                    return (
+                      <button
+                        key={option}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => {
+                          setRole(option);
+                          clearFieldError("role");
+                        }}
+                        className={`rounded-xl border py-2.5 px-3 text-sm font-semibold transition cursor-pointer ${
+                          active
+                            ? "bg-[#253b8b] text-white border-[#253b8b] shadow-2xs"
+                            : "bg-[#f5f9ff] text-slate-700 border-[#c5d7f2] hover:bg-[#eef4fd]"
+                        }`}
+                      >
+                        {option}
+                      </button>
+                    );
+                  })}
+                </div>
+                <select
+                  id="signup-role"
+                  aria-label="Account Role"
+                  value={role}
+                  onChange={(e) => {
+                    setRole(e.target.value);
+                    clearFieldError("role");
+                  }}
+                  className="sr-only"
+                >
+                  {ROLE_OPTIONS.map((option) => (
+                    <option key={option} value={option}>
+                      {option}
+                    </option>
+                  ))}
+                </select>
+                {errors.role && (
+                  <span className="mt-1 block text-xs font-semibold text-red-600">
+                    {errors.role}
+                  </span>
+                )}
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <input
@@ -538,7 +594,6 @@ export default function Signup({
                 </div>
               </div>
 
-              {/* Unique Username */}
               <div>
                 <div className="relative">
                   <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-[#253b8b]/70">
@@ -582,7 +637,6 @@ export default function Signup({
                 )}
               </div>
 
-              {/* Email */}
               <div>
                 <div className="relative">
                   <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-[#253b8b]/70">
@@ -604,7 +658,7 @@ export default function Signup({
                     autoComplete="email"
                     aria-label="Email"
                     aria-invalid={Boolean(errors.email)}
-                    placeholder="Email Address"
+                    placeholder="Email Address (for verification code)"
                     value={email}
                     onChange={(e) => {
                       setEmail(e.target.value);
@@ -625,7 +679,6 @@ export default function Signup({
                 )}
               </div>
 
-              {/* Phone Number */}
               <div>
                 <div className="relative">
                   <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-[#253b8b]/70">
@@ -669,7 +722,6 @@ export default function Signup({
                 )}
               </div>
 
-              {/* Password with Lock + Eye Toggle */}
               <div>
                 <div className="relative">
                   <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-[#253b8b]/70">
@@ -769,7 +821,6 @@ export default function Signup({
                 )}
               </div>
 
-              {/* Confirm Password with Lock + Eye Toggle */}
               <div>
                 <div className="relative">
                   <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-[#253b8b]/70">
@@ -870,44 +921,32 @@ export default function Signup({
                     )}
                   </button>
                 </div>
-
-                {errors.confirmPassword ? (
+                {errors.confirmPassword && (
                   <span className="mt-1 block text-xs font-semibold text-red-600">
                     {errors.confirmPassword}
                   </span>
-                ) : (
-                  passwordsMatchAndValid && (
-                    <span className="mt-1 block text-xs font-semibold text-emerald-700">
-                      Passwords match
-                    </span>
-                  )
                 )}
               </div>
 
-              {/* Submit Button */}
-              <motion.button
+              <button
                 type="submit"
                 disabled={isSubmitting}
-                whileHover={{ scale: isSubmitting ? 1 : 1.01 }}
-                whileTap={{ scale: isSubmitting ? 1 : 0.98 }}
-                className="w-full rounded-xl bg-gradient-to-r from-[#253b8b] to-[#3250b8] hover:from-[#1c2d6b] hover:to-[#253b8b] disabled:opacity-60 disabled:cursor-not-allowed text-white font-semibold py-2.5 text-sm shadow-md shadow-[#253b8b]/20 inline-flex items-center justify-center gap-2 transition cursor-pointer"
+                className="w-full rounded-xl bg-[#253b8b] hover:bg-[#1c2e6e] disabled:opacity-60 text-white font-semibold py-2.5 text-sm shadow-md shadow-[#253b8b]/20 transition cursor-pointer"
               >
-                <span>{isSubmitting ? "Creating Account..." : "Sign Up"}</span>
-                {!isSubmitting && <span aria-hidden="true">→</span>}
-              </motion.button>
+                {isSubmitting ? "Creating Account..." : "Create Account"}
+              </button>
             </form>
 
-            {/* Bottom Login Prompt */}
-            <div className="mt-5 text-center text-xs text-slate-500">
+            <p className="mt-5 text-center text-xs text-slate-600">
               Already have an account?{" "}
               <button
                 type="button"
                 onClick={goToLogin}
                 className="font-bold text-[#253b8b] hover:underline cursor-pointer"
               >
-                Login
+                Sign In
               </button>
-            </div>
+            </p>
           </div>
         </motion.div>
       </main>
