@@ -7,6 +7,7 @@ const NAME_REGEX = /^[a-zA-Z]+$/;
 const ALPHANUMERIC_REGEX = /^[a-zA-Z0-9]+$/;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PHONE_REGEX = /^[0-9]+$/;
+const LICENSE_REGEX = /^[a-zA-Z0-9\-/]+$/;
 
 const NAME_MIN = 2;
 const NAME_MAX = 30;
@@ -34,6 +35,8 @@ export default function Signup({
   const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
   const [phoneNumber, setPhoneNumber] = useState("");
+  const [licenseNumber, setLicenseNumber] = useState("");
+  const [specialization, setSpecialization] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
 
@@ -42,6 +45,8 @@ export default function Signup({
   const [errors, setErrors] = useState({});
   const [successMessage, setSuccessMessage] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const isDoctor = role === "Doctor";
 
   const takenUsernameSet = new Set(
     Array.isArray(existingUsernames)
@@ -61,7 +66,8 @@ export default function Signup({
     fieldName,
     rawValue,
     currentPassword = password,
-    currentConfirm = confirmPassword
+    currentConfirm = confirmPassword,
+    currentRole = role
   ) => {
     const trimmed = typeof rawValue === "string" ? rawValue.trim() : "";
 
@@ -127,6 +133,21 @@ export default function Signup({
       return "";
     }
 
+    if (fieldName === "licenseNumber") {
+      if (currentRole !== "Doctor") return "";
+      if (!trimmed) return "Medical license number is required for doctors";
+      if (!LICENSE_REGEX.test(trimmed) || trimmed.length < 3) {
+        return "Enter a valid license number";
+      }
+      return "";
+    }
+
+    if (fieldName === "specialization") {
+      if (currentRole !== "Doctor") return "";
+      if (!trimmed) return "Specialization is required for doctors";
+      return "";
+    }
+
     if (fieldName === "password") {
       if (!trimmed) return "Please fill this field";
       if (!ALPHANUMERIC_REGEX.test(trimmed)) {
@@ -169,12 +190,18 @@ export default function Signup({
       ["username", username],
       ["email", email],
       ["phoneNumber", phoneNumber],
+      ...(isDoctor
+        ? [
+            ["licenseNumber", licenseNumber],
+            ["specialization", specialization],
+          ]
+        : []),
       ["password", password],
       ["confirmPassword", confirmPassword],
     ];
 
     fieldsToCheck.forEach(([key, val]) => {
-      const msg = validateField(key, val, password, confirmPassword);
+      const msg = validateField(key, val, password, confirmPassword, role);
       if (msg) nextErrors[key] = msg;
     });
 
@@ -183,7 +210,13 @@ export default function Signup({
   };
 
   const handleFieldBlur = (fieldName, value) => {
-    const message = validateField(fieldName, value, password, confirmPassword);
+    const message = validateField(
+      fieldName,
+      value,
+      password,
+      confirmPassword,
+      role
+    );
     setErrors((prev) => {
       if (!message) {
         const updated = { ...prev };
@@ -215,6 +248,7 @@ export default function Signup({
     setIsSubmitting(true);
     try {
       const cleanEmail = email.trim().toLowerCase();
+      const selectedRole = ROLE_OPTIONS.includes(role) ? role : DEFAULT_ROLE;
       const payload = {
         firstName: firstName.trim(),
         lastName: lastName.trim(),
@@ -222,7 +256,13 @@ export default function Signup({
         email: cleanEmail,
         phoneNumber: phoneNumber.trim(),
         password: password.trim(),
-        role: ROLE_OPTIONS.includes(role) ? role : DEFAULT_ROLE,
+        role: selectedRole,
+        ...(selectedRole === "Doctor"
+          ? {
+              licenseNumber: licenseNumber.trim().toUpperCase(),
+              specialization: specialization.trim(),
+            }
+          : {}),
       };
 
       let result;
@@ -232,7 +272,9 @@ export default function Signup({
 
       setErrors({});
       setSuccessMessage(
-        "Account created! A 6-digit verification code has been sent to your email."
+        selectedRole === "Doctor"
+          ? "Account created! A 6-digit verification code has been sent to your email. After verification, an admin must approve your doctor account."
+          : "Account created! A 6-digit verification code has been sent to your email."
       );
       setRole(DEFAULT_ROLE);
       setFirstName("");
@@ -240,6 +282,8 @@ export default function Signup({
       setUsername("");
       setEmail("");
       setPhoneNumber("");
+      setLicenseNumber("");
+      setSpecialization("");
       setPassword("");
       setConfirmPassword("");
 
@@ -258,6 +302,10 @@ export default function Signup({
         setErrors((prev) => ({ ...prev, email: message }));
       } else if (lower.includes("phone")) {
         setErrors((prev) => ({ ...prev, phoneNumber: message }));
+      } else if (lower.includes("license")) {
+        setErrors((prev) => ({ ...prev, licenseNumber: message }));
+      } else if (lower.includes("special")) {
+        setErrors((prev) => ({ ...prev, specialization: message }));
       } else if (lower.includes("role")) {
         setErrors((prev) => ({ ...prev, role: message }));
       } else {
@@ -503,6 +551,14 @@ export default function Signup({
                         onClick={() => {
                           setRole(option);
                           clearFieldError("role");
+                          if (option !== "Doctor") {
+                            setErrors((prev) => {
+                              const next = { ...prev };
+                              delete next.licenseNumber;
+                              delete next.specialization;
+                              return next;
+                            });
+                          }
                         }}
                         className={`rounded-xl border py-2.5 px-3 text-sm font-semibold transition cursor-pointer ${
                           active
@@ -520,8 +576,17 @@ export default function Signup({
                   aria-label="Account Role"
                   value={role}
                   onChange={(e) => {
-                    setRole(e.target.value);
+                    const nextRole = e.target.value;
+                    setRole(nextRole);
                     clearFieldError("role");
+                    if (nextRole !== "Doctor") {
+                      setErrors((prev) => {
+                        const next = { ...prev };
+                        delete next.licenseNumber;
+                        delete next.specialization;
+                        return next;
+                      });
+                    }
                   }}
                   className="sr-only"
                 >
@@ -722,6 +787,66 @@ export default function Signup({
                 )}
               </div>
 
+              {isDoctor && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-2xl bg-[#f5f9ff] border border-[#c5d7f2] p-3">
+                  <div>
+                    <input
+                      type="text"
+                      maxLength={40}
+                      aria-label="Medical License Number"
+                      aria-invalid={Boolean(errors.licenseNumber)}
+                      placeholder="Medical License #"
+                      value={licenseNumber}
+                      onChange={(e) => {
+                        setLicenseNumber(e.target.value);
+                        clearFieldError("licenseNumber");
+                      }}
+                      onBlur={() =>
+                        handleFieldBlur("licenseNumber", licenseNumber)
+                      }
+                      className={`w-full rounded-xl border bg-white px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 ${
+                        errors.licenseNumber
+                          ? "border-red-400 focus:border-red-500 focus:ring-red-500/15"
+                          : "border-[#c5d7f2] focus:border-[#253b8b] focus:ring-[#253b8b]/15"
+                      }`}
+                    />
+                    {errors.licenseNumber && (
+                      <span className="mt-1 block text-xs font-semibold text-red-600">
+                        {errors.licenseNumber}
+                      </span>
+                    )}
+                  </div>
+
+                  <div>
+                    <input
+                      type="text"
+                      maxLength={80}
+                      aria-label="Specialization"
+                      aria-invalid={Boolean(errors.specialization)}
+                      placeholder="Specialization (e.g. Infectious Disease)"
+                      value={specialization}
+                      onChange={(e) => {
+                        setSpecialization(e.target.value);
+                        clearFieldError("specialization");
+                      }}
+                      onBlur={() =>
+                        handleFieldBlur("specialization", specialization)
+                      }
+                      className={`w-full rounded-xl border bg-white px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 ${
+                        errors.specialization
+                          ? "border-red-400 focus:border-red-500 focus:ring-red-500/15"
+                          : "border-[#c5d7f2] focus:border-[#253b8b] focus:ring-[#253b8b]/15"
+                      }`}
+                    />
+                    {errors.specialization && (
+                      <span className="mt-1 block text-xs font-semibold text-red-600">
+                        {errors.specialization}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
+
               <div>
                 <div className="relative">
                   <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-[#253b8b]/70">
@@ -756,7 +881,8 @@ export default function Signup({
                           "confirmPassword",
                           confirmPassword,
                           nextPass,
-                          confirmPassword
+                          confirmPassword,
+                          role
                         );
                         setErrors((prev) => ({
                           ...prev,
@@ -855,7 +981,8 @@ export default function Signup({
                           "confirmPassword",
                           nextConfirm,
                           password,
-                          nextConfirm
+                          nextConfirm,
+                          role
                         );
                         setErrors((prev) => ({
                           ...prev,

@@ -1,6 +1,26 @@
 import React, { useEffect, useMemo, useState } from "react";
 
 const ROLE_OPTIONS = ["Doctor", "Patient", "Admin"];
+const STATUS_DISMISS_MS = 4000;
+const ERROR_DISMISS_MS = 6000;
+
+function formatDoctorName(doc) {
+  const fullName = [doc?.firstName, doc?.lastName]
+    .map((part) => String(part || "").trim())
+    .filter(Boolean)
+    .join(" ");
+
+  if (!fullName) {
+    return doc?.username ? `@${doc.username}` : doc?.email || "Doctor";
+  }
+  return /^dr\.?\s/i.test(fullName) ? fullName : `Dr. ${fullName}`;
+}
+
+function normalizeSchedulesResponse(data) {
+  if (Array.isArray(data?.schedules)) return data.schedules;
+  if (Array.isArray(data?.doctors)) return data.doctors;
+  return [];
+}
 
 export default function AdminDashboard({
   currentUser,
@@ -9,18 +29,24 @@ export default function AdminDashboard({
   const [activeSection, setActiveSection] = useState("users");
   const [users, setUsers] = useState([]);
   const [reports, setReports] = useState([]);
+  const [doctorSchedules, setDoctorSchedules] = useState([]);
+
   const [roleDrafts, setRoleDrafts] = useState({});
   const [reportDrafts, setReportDrafts] = useState({});
-  const [editingUser, setEditingUser] = useState(null);
-  const [editUserForm, setEditUserForm] = useState({
+  const [rejectionReasons, setRejectionReasons] = useState({});
+
+  const [editingUserId, setEditingUserId] = useState("");
+  const [editForm, setEditForm] = useState({
     firstName: "",
     lastName: "",
     username: "",
     email: "",
-    phone: "",
+    phoneNumber: "",
     role: "Doctor",
-    isEmailVerified: false,
+    licenseNumber: "",
+    specialization: "",
   });
+
   const [search, setSearch] = useState("");
   const [roleFilter, setRoleFilter] = useState("ALL");
   const [loading, setLoading] = useState(true);
@@ -28,25 +54,33 @@ export default function AdminDashboard({
   const [error, setError] = useState("");
   const [statusMessage, setStatusMessage] = useState("");
 
+  const userEmail = String(currentUser?.email || "").trim().toLowerCase();
+  const userName = String(currentUser?.username || "").trim().toLowerCase();
+  const userToken = currentUser?.token || "";
+
   const adminHeaders = useMemo(() => {
     const headers = { "Content-Type": "application/json" };
-    if (currentUser?.email) {
-      headers["x-user-email"] = String(currentUser.email).trim().toLowerCase();
+    if (userEmail) headers["x-user-email"] = userEmail;
+    if (userName) headers["x-user-username"] = userName;
+    if (userToken) {
+      headers.Authorization = `Bearer ${userToken}`;
     }
     return headers;
-  }, [currentUser?.email]);
+  }, [userEmail, userName, userToken]);
 
   const loadAdminData = async () => {
     setLoading(true);
     setError("");
     try {
-      const [usersRes, reportsRes] = await Promise.all([
+      const [usersRes, reportsRes, schedulesRes] = await Promise.all([
         fetch(`${apiBaseUrl}/api/admin/users`, { headers: adminHeaders }),
         fetch(`${apiBaseUrl}/api/admin/reports`, { headers: adminHeaders }),
+        fetch(`${apiBaseUrl}/api/admin/schedules`, { headers: adminHeaders }),
       ]);
 
-      const usersData = await usersRes.json();
-      const reportsData = await reportsRes.json();
+      const usersData = await usersRes.json().catch(() => ({}));
+      const reportsData = await reportsRes.json().catch(() => ({}));
+      const schedulesData = await schedulesRes.json().catch(() => ({}));
 
       if (!usersRes.ok) {
         throw new Error(usersData.message || "Failed to load users.");
@@ -59,9 +93,17 @@ export default function AdminDashboard({
       const loadedReports = Array.isArray(reportsData.reports)
         ? reportsData.reports
         : [];
+      const loadedSchedules = schedulesRes.ok
+        ? normalizeSchedulesResponse(schedulesData)
+        : [];
 
       setUsers(loadedUsers);
       setReports(loadedReports);
+      setDoctorSchedules(
+        loadedSchedules.length > 0
+          ? loadedSchedules
+          : loadedUsers.filter((u) => u.role === "Doctor")
+      );
 
       const nextRoleDrafts = {};
       loadedUsers.forEach((u) => {
@@ -87,30 +129,43 @@ export default function AdminDashboard({
   useEffect(() => {
     loadAdminData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [apiBaseUrl, currentUser?.email]);
+  }, [apiBaseUrl, userEmail, userName, userToken]);
 
   useEffect(() => {
-    if (!statusMessage && !error) return;
-    const timer = setTimeout(() => {
-      setStatusMessage("");
-      setError("");
-    }, 3500);
+    if (!statusMessage) return;
+    const timer = setTimeout(() => setStatusMessage(""), STATUS_DISMISS_MS);
     return () => clearTimeout(timer);
-  }, [statusMessage, error]);
+  }, [statusMessage]);
+
+  useEffect(() => {
+    if (!error) return;
+    const timer = setTimeout(() => setError(""), ERROR_DISMISS_MS);
+    return () => clearTimeout(timer);
+  }, [error]);
+
+  const pendingDoctors = useMemo(
+    () =>
+      users.filter(
+        (u) =>
+          u.role === "Doctor" &&
+          (u.doctorApprovalStatus === "pending" || !u.doctorApprovalStatus)
+      ),
+    [users]
+  );
 
   const stats = useMemo(() => {
     const doctorCount = users.filter((u) => u.role === "Doctor").length;
     const patientCount = users.filter((u) => u.role === "Patient").length;
     const unverifiedCount = users.filter((u) => !u.isEmailVerified).length;
-
     return {
       totalUsers: users.length,
       doctorCount,
       patientCount,
+      pendingApprovals: pendingDoctors.length,
       unverifiedCount,
       totalReports: reports.length,
     };
-  }, [users, reports]);
+  }, [users, reports, pendingDoctors]);
 
   const filteredUsers = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -119,23 +174,58 @@ export default function AdminDashboard({
       if (!matchesRole) return false;
       if (!q) return true;
       return (
-        String(u.username || "")
-          .toLowerCase()
-          .includes(q) ||
-        String(u.email || "")
-          .toLowerCase()
-          .includes(q) ||
-        `${u.firstName || ""} ${u.lastName || ""}`
-          .toLowerCase()
-          .includes(q)
+        String(u.username || "").toLowerCase().includes(q) ||
+        String(u.email || "").toLowerCase().includes(q) ||
+        `${u.firstName || ""} ${u.lastName || ""}`.toLowerCase().includes(q) ||
+        String(u.licenseNumber || "").toLowerCase().includes(q) ||
+        String(u.specialization || "").toLowerCase().includes(q)
       );
     });
   }, [users, search, roleFilter]);
 
+  const startEditingUser = (user) => {
+    setEditingUserId(user._id);
+    setEditForm({
+      firstName: user.firstName || "",
+      lastName: user.lastName || "",
+      username: user.username || "",
+      email: user.email || "",
+      phoneNumber: user.phoneNumber || "",
+      role: user.role || "Doctor",
+      licenseNumber: user.licenseNumber || "",
+      specialization: user.specialization || "",
+    });
+  };
+
+  const handleSaveUserDetails = async (e) => {
+    e.preventDefault();
+    if (!editingUserId) return;
+    setBusyId(editingUserId);
+    setError("");
+    setStatusMessage("");
+    try {
+      const res = await fetch(`${apiBaseUrl}/api/admin/users/${editingUserId}`, {
+        method: "PATCH",
+        headers: adminHeaders,
+        body: JSON.stringify(editForm),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.message || "Failed to update user.");
+      }
+      setStatusMessage(data.message || "User details updated.");
+      setEditingUserId("");
+      await loadAdminData();
+    } catch (err) {
+      setError(err?.message || "Failed to update user.");
+    } finally {
+      setBusyId("");
+    }
+  };
+
   const handleSaveRole = async (userId) => {
     const nextRole = roleDrafts[userId];
     if (!nextRole) return;
-
     setBusyId(userId);
     setError("");
     setStatusMessage("");
@@ -145,15 +235,12 @@ export default function AdminDashboard({
         headers: adminHeaders,
         body: JSON.stringify({ role: nextRole }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         throw new Error(data.message || "Failed to update role.");
       }
-
-      setUsers((prev) =>
-        prev.map((u) => (u._id === userId ? { ...u, role: data.user.role } : u))
-      );
-      setStatusMessage(`Updated role to ${data.user.role}.`);
+      setStatusMessage(data.message || "Role updated.");
+      await loadAdminData();
     } catch (err) {
       setError(err?.message || "Failed to update role.");
     } finally {
@@ -161,171 +248,116 @@ export default function AdminDashboard({
     }
   };
 
-  const openEditUser = (u) => {
-    setEditingUser(u);
-    setEditUserForm({
-      firstName: u.firstName || "",
-      lastName: u.lastName || "",
-      username: u.username || "",
-      email: u.email || "",
-      phone: u.phone || "",
-      role: u.role || "Doctor",
-      isEmailVerified: Boolean(u.isEmailVerified),
-    });
-  };
-
-  const handleSaveUserEdit = async (e) => {
-    e.preventDefault();
-    if (!editingUser?._id) return;
-
-    const userId = editingUser._id;
+  const handleVerifyEmail = async (userId) => {
     setBusyId(userId);
     setError("");
     setStatusMessage("");
     try {
-      const res = await fetch(`${apiBaseUrl}/api/admin/users/${userId}`, {
-        method: "PATCH",
-        headers: adminHeaders,
-        body: JSON.stringify(editUserForm),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.message || "Failed to update user.");
-      }
-
-      setUsers((prev) =>
-        prev.map((u) => (u._id === userId ? { ...u, ...data.user } : u))
+      const res = await fetch(
+        `${apiBaseUrl}/api/admin/users/${userId}/verify-email`,
+        {
+          method: "PATCH",
+          headers: adminHeaders,
+        }
       );
-      setRoleDrafts((prev) => ({ ...prev, [userId]: data.user.role }));
-      setEditingUser(null);
-      setStatusMessage("User updated.");
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.message || "Failed to verify email.");
+      }
+      setStatusMessage(data.message || "Email verified.");
+      await loadAdminData();
     } catch (err) {
-      setError(err?.message || "Failed to update user.");
+      setError(err?.message || "Failed to verify email.");
     } finally {
       setBusyId("");
     }
   };
 
-  const handleDeleteUser = async (user) => {
-    const label = user.email || user.username || "this user";
-    if (!window.confirm(`Delete ${label}? This cannot be undone.`)) {
-      return;
-    }
-
+  const handleToggleActive = async (user) => {
     setBusyId(user._id);
     setError("");
     setStatusMessage("");
     try {
-      const res = await fetch(`${apiBaseUrl}/api/admin/users/${user._id}`, {
-        method: "DELETE",
-        headers: adminHeaders,
-      });
-      const data = await res.json();
+      const nextActive = user.isActive === false ? true : false;
+      const res = await fetch(
+        `${apiBaseUrl}/api/admin/users/${user._id}/status`,
+        {
+          method: "PATCH",
+          headers: adminHeaders,
+          body: JSON.stringify({ isActive: nextActive }),
+        }
+      );
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(data.message || "Failed to delete user.");
+        throw new Error(data.message || "Failed to update account status.");
       }
-
-      setUsers((prev) => prev.filter((u) => u._id !== user._id));
-      if (editingUser?._id === user._id) setEditingUser(null);
-      setStatusMessage("User deleted.");
+      setStatusMessage(
+        data.message ||
+          (nextActive ? "Account activated." : "Account deactivated.")
+      );
+      await loadAdminData();
     } catch (err) {
-      setError(err?.message || "Failed to delete user.");
+      setError(err?.message || "Failed to update account status.");
     } finally {
       setBusyId("");
     }
   };
 
-  const handleVerifyUser = async (userId) => {
+  const handleDoctorApproval = async (userId, decision) => {
     setBusyId(userId);
     setError("");
     setStatusMessage("");
     try {
+      const reason = String(rejectionReasons[userId] || "").trim();
       const res = await fetch(
-        `${apiBaseUrl}/api/admin/users/${userId}/verify`,
-        {
-          method: "PATCH",
-          headers: adminHeaders,
-        }
-      );
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.message || "Failed to verify user.");
-      }
-
-      setUsers((prev) =>
-        prev.map((u) =>
-          u._id === userId ? { ...u, isEmailVerified: true } : u
-        )
-      );
-      setStatusMessage("User email marked as verified.");
-    } catch (err) {
-      setError(err?.message || "Failed to verify user.");
-    } finally {
-      setBusyId("");
-    }
-  };
-
-  const handleSaveReportLink = async (reportId) => {
-    const draft = reportDrafts[reportId];
-    if (!draft) return;
-
-    setBusyId(reportId);
-    setError("");
-    setStatusMessage("");
-    try {
-      const res = await fetch(
-        `${apiBaseUrl}/api/admin/reports/${reportId}/reassign`,
+        `${apiBaseUrl}/api/admin/users/${userId}/doctor-approval`,
         {
           method: "PATCH",
           headers: adminHeaders,
           body: JSON.stringify({
-            email: draft.email,
-            doctorName: draft.doctorName,
+            decision,
+            rejectionReason: decision === "rejected" ? reason : "",
           }),
         }
       );
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(data.message || "Failed to reassign report.");
+        throw new Error(data.message || "Failed to update doctor approval.");
       }
-
-      setReports((prev) =>
-        prev.map((r) => (r._id === reportId ? data.report : r))
+      setStatusMessage(
+        data.message ||
+          (decision === "approved"
+            ? "Doctor approved."
+            : "Doctor application rejected.")
       );
-      setStatusMessage("Report assignment updated.");
+      await loadAdminData();
     } catch (err) {
-      setError(err?.message || "Failed to reassign report.");
+      setError(err?.message || "Failed to update doctor approval.");
     } finally {
       setBusyId("");
     }
   };
 
-  const handleDeleteReport = async (report) => {
-    const label = report.name || report.patientId || "this report";
-    if (!window.confirm(`Delete ${label}? This cannot be undone.`)) {
-      return;
-    }
-
-    setBusyId(report._id);
+  const handleSaveReport = async (reportId) => {
+    const draft = reportDrafts[reportId];
+    if (!draft) return;
+    setBusyId(reportId);
     setError("");
     setStatusMessage("");
     try {
-      const res = await fetch(
-        `${apiBaseUrl}/api/admin/reports/${report._id}`,
-        {
-          method: "DELETE",
-          headers: adminHeaders,
-        }
-      );
-      const data = await res.json();
+      const res = await fetch(`${apiBaseUrl}/api/admin/reports/${reportId}`, {
+        method: "PATCH",
+        headers: adminHeaders,
+        body: JSON.stringify(draft),
+      });
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(data.message || "Failed to delete report.");
+        throw new Error(data.message || "Failed to update report.");
       }
-
-      setReports((prev) => prev.filter((r) => r._id !== report._id));
-      setStatusMessage("Report deleted.");
+      setStatusMessage(data.message || "Report updated.");
+      await loadAdminData();
     } catch (err) {
-      setError(err?.message || "Failed to delete report.");
+      setError(err?.message || "Failed to update report.");
     } finally {
       setBusyId("");
     }
@@ -333,212 +365,114 @@ export default function AdminDashboard({
 
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-        <div className="rounded-2xl bg-white border border-[#c5d7f2] p-4 shadow-2xs">
-          <div className="text-xs text-slate-500">Total Users</div>
-          <div className="text-2xl font-extrabold text-[#111c44] mt-1">
-            {stats.totalUsers}
-          </div>
+      <div className="rounded-2xl bg-white border border-[#c5d7f2] p-5 shadow-2xs flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-bold text-[#111c44]">
+            Admin Control Center
+          </h2>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Manage users, approve doctor credentials, review read-only schedules, and reassign reports.
+          </p>
         </div>
-        <div className="rounded-2xl bg-white border border-[#c5d7f2] p-4 shadow-2xs">
-          <div className="text-xs text-slate-500">Doctors</div>
-          <div className="text-2xl font-extrabold text-[#253b8b] mt-1">
-            {stats.doctorCount}
-          </div>
-        </div>
-        <div className="rounded-2xl bg-white border border-[#c5d7f2] p-4 shadow-2xs">
-          <div className="text-xs text-slate-500">Patients</div>
-          <div className="text-2xl font-extrabold text-[#253b8b] mt-1">
-            {stats.patientCount}
-          </div>
-        </div>
-        <div className="rounded-2xl bg-white border border-[#c5d7f2] p-4 shadow-2xs">
-          <div className="text-xs text-slate-500">Unverified</div>
-          <div className="text-2xl font-extrabold text-amber-600 mt-1">
-            {stats.unverifiedCount}
-          </div>
-        </div>
-        <div className="rounded-2xl bg-white border border-[#c5d7f2] p-4 shadow-2xs">
-          <div className="text-xs text-slate-500">Reports</div>
-          <div className="text-2xl font-extrabold text-[#111c44] mt-1">
-            {stats.totalReports}
-          </div>
-        </div>
-      </div>
-
-      {error && (
-        <div
-          role="alert"
-          className="rounded-xl bg-red-50 border border-red-300 px-4 py-3 text-sm font-semibold text-red-700"
-        >
-          {error}
-        </div>
-      )}
-
-      {statusMessage && (
-        <div
-          role="status"
-          className="rounded-xl bg-emerald-50 border border-emerald-300 px-4 py-3 text-sm font-semibold text-emerald-700"
-        >
-          {statusMessage}
-        </div>
-      )}
-
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setActiveSection("users")}
-            className={`px-4 py-2 rounded-xl text-sm font-semibold cursor-pointer transition ${
-              activeSection === "users"
-                ? "bg-[#253b8b] text-white"
-                : "bg-white text-slate-700 border border-[#c5d7f2]"
-            }`}
-          >
-            User Management
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveSection("reports")}
-            className={`px-4 py-2 rounded-xl text-sm font-semibold cursor-pointer transition ${
-              activeSection === "reports"
-                ? "bg-[#253b8b] text-white"
-                : "bg-white text-slate-700 border border-[#c5d7f2]"
-            }`}
-          >
-            Report Links & Audit
-          </button>
-        </div>
-
         <button
           type="button"
           onClick={loadAdminData}
           disabled={loading}
           className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-white border border-[#c5d7f2] text-[#253b8b] hover:bg-[#f5f9ff] cursor-pointer"
         >
-          {loading ? "Refreshing..." : "Refresh"}
+          {loading ? "Refreshing..." : "Refresh All"}
         </button>
       </div>
 
-      {editingUser && (
-        <form
-          onSubmit={handleSaveUserEdit}
-          className="rounded-2xl bg-white border border-[#253b8b]/40 p-5 shadow-sm space-y-4"
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+        {[
+          { label: "Total Users", value: stats.totalUsers },
+          { label: "Doctors", value: stats.doctorCount },
+          { label: "Patients", value: stats.patientCount },
+          { label: "Pending Doctors", value: stats.pendingApprovals },
+          { label: "Unverified", value: stats.unverifiedCount },
+          { label: "Reports", value: stats.totalReports },
+        ].map((card) => (
+          <div
+            key={card.label}
+            className="rounded-2xl bg-white border border-[#c5d7f2] p-4 shadow-2xs"
+          >
+            <div className="text-xs text-slate-500">{card.label}</div>
+            <div className="text-2xl font-extrabold text-[#111c44] mt-1">
+              {card.value}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {error && (
+        <div
+          role="alert"
+          className="rounded-xl bg-red-50 border border-red-300 px-4 py-3 text-sm font-semibold text-red-700 flex items-center justify-between gap-3"
         >
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-bold text-[#111c44]">
-              Edit User — @{editingUser.username}
-            </h3>
-            <button
-              type="button"
-              onClick={() => setEditingUser(null)}
-              className="text-xs font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
-            >
-              Cancel
-            </button>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <input
-              type="text"
-              value={editUserForm.firstName}
-              onChange={(e) =>
-                setEditUserForm((p) => ({ ...p, firstName: e.target.value }))
-              }
-              placeholder="First name"
-              className="rounded-xl border border-[#c5d7f2] px-3 py-2 text-sm"
-            />
-            <input
-              type="text"
-              value={editUserForm.lastName}
-              onChange={(e) =>
-                setEditUserForm((p) => ({ ...p, lastName: e.target.value }))
-              }
-              placeholder="Last name"
-              className="rounded-xl border border-[#c5d7f2] px-3 py-2 text-sm"
-            />
-            <input
-              type="text"
-              value={editUserForm.username}
-              onChange={(e) =>
-                setEditUserForm((p) => ({ ...p, username: e.target.value }))
-              }
-              placeholder="Username"
-              className="rounded-xl border border-[#c5d7f2] px-3 py-2 text-sm"
-            />
-            <input
-              type="email"
-              value={editUserForm.email}
-              onChange={(e) =>
-                setEditUserForm((p) => ({ ...p, email: e.target.value }))
-              }
-              placeholder="Email"
-              className="rounded-xl border border-[#c5d7f2] px-3 py-2 text-sm"
-            />
-            <input
-              type="text"
-              value={editUserForm.phone}
-              onChange={(e) =>
-                setEditUserForm((p) => ({ ...p, phone: e.target.value }))
-              }
-              placeholder="Phone"
-              className="rounded-xl border border-[#c5d7f2] px-3 py-2 text-sm"
-            />
-            <select
-              value={editUserForm.role}
-              onChange={(e) =>
-                setEditUserForm((p) => ({ ...p, role: e.target.value }))
-              }
-              className="rounded-xl border border-[#c5d7f2] px-3 py-2 text-sm bg-white"
-            >
-              {ROLE_OPTIONS.map((r) => (
-                <option key={r} value={r}>
-                  {r}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={editUserForm.isEmailVerified}
-                onChange={(e) =>
-                  setEditUserForm((p) => ({
-                    ...p,
-                    isEmailVerified: e.target.checked,
-                  }))
-                }
-              />
-              Email Verified
-            </label>
-
-            <button
-              type="submit"
-              disabled={busyId === editingUser._id}
-              className="rounded-lg bg-[#253b8b] text-white px-4 py-2 text-xs font-semibold hover:bg-[#1c2e6e] disabled:opacity-60 cursor-pointer"
-            >
-              Save Changes
-            </button>
-          </div>
-        </form>
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={() => setError("")}
+            className="text-xs underline cursor-pointer shrink-0"
+          >
+            Dismiss
+          </button>
+        </div>
       )}
 
-      {activeSection === "users" ? (
+      {statusMessage && (
+        <div
+          role="status"
+          className="rounded-xl bg-emerald-50 border border-emerald-300 px-4 py-3 text-sm font-semibold text-emerald-700 flex items-center justify-between gap-3"
+        >
+          <span>{statusMessage}</span>
+          <button
+            type="button"
+            onClick={() => setStatusMessage("")}
+            className="text-xs underline cursor-pointer shrink-0"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      <div className="flex flex-wrap gap-2">
+        {[
+          { id: "users", label: "User Management" },
+          { id: "approvals", label: `Doctor Approvals (${pendingDoctors.length})` },
+          { id: "schedules", label: "Doctor Schedules" },
+          { id: "reports", label: "Reports" },
+        ].map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => setActiveSection(tab.id)}
+            className={`px-4 py-2 rounded-xl text-xs font-semibold border cursor-pointer transition ${
+              activeSection === tab.id
+                ? "bg-[#253b8b] text-white border-[#253b8b]"
+                : "bg-white text-slate-700 border-[#c5d7f2] hover:bg-[#f5f9ff]"
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {activeSection === "users" && (
         <div className="rounded-2xl bg-white border border-[#c5d7f2] p-5 shadow-2xs space-y-4">
-          <div className="flex flex-col sm:flex-row gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search by name, username, or email..."
-              className="flex-1 rounded-xl border border-[#c5d7f2] px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#253b8b]/15"
+              placeholder="Search name, username, email, license..."
+              className="w-full sm:w-72 rounded-xl border border-[#c5d7f2] px-3.5 py-2 text-sm"
             />
             <select
               value={roleFilter}
               onChange={(e) => setRoleFilter(e.target.value)}
-              className="rounded-xl border border-[#c5d7f2] px-3.5 py-2 text-sm bg-white"
+              className="rounded-xl border border-[#c5d7f2] px-3 py-2 text-sm bg-white"
             >
               <option value="ALL">All Roles</option>
               {ROLE_OPTIONS.map((r) => (
@@ -549,138 +483,401 @@ export default function AdminDashboard({
             </select>
           </div>
 
+          {editingUserId && (
+            <form
+              onSubmit={handleSaveUserDetails}
+              className="rounded-2xl bg-[#f5f9ff] border border-[#c5d7f2] p-4 space-y-3"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-bold text-[#111c44]">
+                  Edit User Details
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setEditingUserId("")}
+                  className="text-xs font-semibold text-slate-500 cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                <input
+                  type="text"
+                  value={editForm.firstName}
+                  onChange={(e) =>
+                    setEditForm((p) => ({ ...p, firstName: e.target.value }))
+                  }
+                  placeholder="First Name"
+                  className="rounded-xl border border-[#c5d7f2] bg-white px-3 py-2 text-sm"
+                />
+                <input
+                  type="text"
+                  value={editForm.lastName}
+                  onChange={(e) =>
+                    setEditForm((p) => ({ ...p, lastName: e.target.value }))
+                  }
+                  placeholder="Last Name"
+                  className="rounded-xl border border-[#c5d7f2] bg-white px-3 py-2 text-sm"
+                />
+                <input
+                  type="text"
+                  value={editForm.username}
+                  onChange={(e) =>
+                    setEditForm((p) => ({ ...p, username: e.target.value }))
+                  }
+                  placeholder="Username"
+                  className="rounded-xl border border-[#c5d7f2] bg-white px-3 py-2 text-sm"
+                />
+                <input
+                  type="email"
+                  value={editForm.email}
+                  onChange={(e) =>
+                    setEditForm((p) => ({ ...p, email: e.target.value }))
+                  }
+                  placeholder="Email"
+                  className="rounded-xl border border-[#c5d7f2] bg-white px-3 py-2 text-sm"
+                />
+                <input
+                  type="text"
+                  value={editForm.phoneNumber}
+                  onChange={(e) =>
+                    setEditForm((p) => ({ ...p, phoneNumber: e.target.value }))
+                  }
+                  placeholder="Phone"
+                  className="rounded-xl border border-[#c5d7f2] bg-white px-3 py-2 text-sm"
+                />
+                <select
+                  value={editForm.role}
+                  onChange={(e) =>
+                    setEditForm((p) => ({ ...p, role: e.target.value }))
+                  }
+                  className="rounded-xl border border-[#c5d7f2] bg-white px-3 py-2 text-sm"
+                >
+                  {ROLE_OPTIONS.map((r) => (
+                    <option key={r} value={r}>
+                      {r}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  value={editForm.licenseNumber}
+                  onChange={(e) =>
+                    setEditForm((p) => ({
+                      ...p,
+                      licenseNumber: e.target.value,
+                    }))
+                  }
+                  placeholder="License Number"
+                  className="rounded-xl border border-[#c5d7f2] bg-white px-3 py-2 text-sm"
+                />
+                <input
+                  type="text"
+                  value={editForm.specialization}
+                  onChange={(e) =>
+                    setEditForm((p) => ({
+                      ...p,
+                      specialization: e.target.value,
+                    }))
+                  }
+                  placeholder="Specialization"
+                  className="rounded-xl border border-[#c5d7f2] bg-white px-3 py-2 text-sm"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={busyId === editingUserId}
+                className="rounded-xl bg-[#253b8b] text-white px-4 py-2 text-xs font-semibold cursor-pointer"
+              >
+                Save Changes
+              </button>
+            </form>
+          )}
+
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
+            <table className="w-full text-left text-xs">
               <thead>
-                <tr className="border-b border-slate-200 text-xs text-slate-500">
+                <tr className="border-b border-slate-200 text-slate-500">
                   <th className="py-2.5 pr-3">User</th>
-                  <th className="py-2.5 pr-3">Email</th>
-                  <th className="py-2.5 pr-3">Verified</th>
                   <th className="py-2.5 pr-3">Role</th>
-                  <th className="py-2.5 text-right">Actions</th>
+                  <th className="py-2.5 pr-3">Status</th>
+                  <th className="py-2.5">Actions</th>
                 </tr>
               </thead>
-              <tbody>
-                {filteredUsers.map((u) => (
-                  <tr
-                    key={u._id}
-                    className="border-b border-slate-100 last:border-none"
-                  >
-                    <td className="py-3 pr-3">
-                      <div className="font-semibold text-[#111c44]">
-                        {u.firstName} {u.lastName}
-                      </div>
-                      <div className="text-xs text-slate-500">@{u.username}</div>
-                    </td>
-                    <td className="py-3 pr-3 text-slate-700">{u.email}</td>
-                    <td className="py-3 pr-3">
-                      {u.isEmailVerified ? (
-                        <span className="inline-flex rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 px-2.5 py-0.5 text-xs font-semibold">
-                          Verified
-                        </span>
-                      ) : (
-                        <span className="inline-flex rounded-full bg-amber-50 text-amber-700 border border-amber-200 px-2.5 py-0.5 text-xs font-semibold">
-                          Pending
-                        </span>
-                      )}
-                    </td>
-                    <td className="py-3 pr-3">
-                      <select
-                        value={roleDrafts[u._id] || u.role}
-                        onChange={(e) =>
-                          setRoleDrafts((prev) => ({
-                            ...prev,
-                            [u._id]: e.target.value,
-                          }))
-                        }
-                        className="rounded-lg border border-[#c5d7f2] px-2.5 py-1.5 text-xs bg-white"
-                      >
-                        {ROLE_OPTIONS.map((r) => (
-                          <option key={r} value={r}>
-                            {r}
-                          </option>
-                        ))}
-                      </select>
-                    </td>
-                    <td className="py-3 text-right space-x-2 whitespace-nowrap">
-                      <button
-                        type="button"
-                        disabled={busyId === u._id}
-                        onClick={() => handleSaveRole(u._id)}
-                        className="rounded-lg bg-[#253b8b] text-white px-3 py-1.5 text-xs font-semibold hover:bg-[#1c2e6e] disabled:opacity-60 cursor-pointer"
-                      >
-                        Save Role
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busyId === u._id}
-                        onClick={() => openEditUser(u)}
-                        className="rounded-lg border border-[#c5d7f2] text-slate-700 px-3 py-1.5 text-xs font-semibold hover:bg-[#f5f9ff] disabled:opacity-60 cursor-pointer"
-                      >
-                        Edit
-                      </button>
-                      {!u.isEmailVerified && (
-                        <button
-                          type="button"
-                          disabled={busyId === u._id}
-                          onClick={() => handleVerifyUser(u._id)}
-                          className="rounded-lg border border-[#253b8b] text-[#253b8b] px-3 py-1.5 text-xs font-semibold hover:bg-[#f5f9ff] disabled:opacity-60 cursor-pointer"
-                        >
-                          Verify
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        disabled={busyId === u._id}
-                        onClick={() => handleDeleteUser(u)}
-                        className="rounded-lg border border-red-200 text-red-700 px-3 py-1.5 text-xs font-semibold hover:bg-red-50 disabled:opacity-60 cursor-pointer"
-                      >
-                        Delete
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-                {!loading && filteredUsers.length === 0 && (
-                  <tr>
-                    <td
-                      colSpan={5}
-                      className="py-6 text-center text-sm text-slate-500"
-                    >
-                      No matching users found.
-                    </td>
-                  </tr>
-                )}
+              <tbody className="divide-y divide-slate-100">
+                {filteredUsers.map((u) => {
+                  const isActive = u.isActive !== false;
+                  return (
+                    <tr key={u._id}>
+                      <td className="py-3 pr-3">
+                        <div className="font-bold text-[#111c44]">
+                          {u.role === "Doctor"
+                            ? formatDoctorName(u)
+                            : `${u.firstName || ""} ${u.lastName || ""}`.trim() ||
+                              u.username}
+                        </div>
+                        <div className="text-slate-500">
+                          @{u.username} • {u.email}
+                        </div>
+                      </td>
+                      <td className="py-3 pr-3">
+                        <div className="flex items-center gap-1.5">
+                          <select
+                            value={roleDrafts[u._id] || u.role}
+                            onChange={(e) =>
+                              setRoleDrafts((prev) => ({
+                                ...prev,
+                                [u._id]: e.target.value,
+                              }))
+                            }
+                            className="rounded-lg border border-[#c5d7f2] bg-white px-2 py-1 text-xs"
+                          >
+                            {ROLE_OPTIONS.map((r) => (
+                              <option key={r} value={r}>
+                                {r}
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            disabled={busyId === u._id}
+                            onClick={() => handleSaveRole(u._id)}
+                            className="rounded-lg bg-[#253b8b] text-white px-2.5 py-1 font-semibold cursor-pointer"
+                          >
+                            Save
+                          </button>
+                        </div>
+                      </td>
+                      <td className="py-3 pr-3 space-y-1">
+                        <div>
+                          <span
+                            className={`inline-block rounded-full px-2 py-0.5 font-semibold ${
+                              isActive
+                                ? "bg-emerald-50 text-emerald-700"
+                                : "bg-red-50 text-red-700"
+                            }`}
+                          >
+                            {isActive ? "Active" : "Deactivated"}
+                          </span>
+                        </div>
+                        <div className="text-slate-500">
+                          {u.isEmailVerified ? "Verified" : "Unverified"}
+                          {u.role === "Doctor" &&
+                            ` • ${u.doctorApprovalStatus || "pending"}`}
+                        </div>
+                      </td>
+                      <td className="py-3">
+                        <div className="flex flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => startEditingUser(u)}
+                            className="rounded-lg border border-[#c5d7f2] px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                          >
+                            Edit
+                          </button>
+                          {!u.isEmailVerified && (
+                            <button
+                              type="button"
+                              disabled={busyId === u._id}
+                              onClick={() => handleVerifyEmail(u._id)}
+                              className="rounded-lg border border-blue-200 px-2.5 py-1 font-semibold text-blue-700 hover:bg-blue-50 cursor-pointer"
+                            >
+                              Verify Email
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={busyId === u._id}
+                            onClick={() => handleToggleActive(u)}
+                            className="rounded-lg border border-slate-200 px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                          >
+                            {isActive ? "Deactivate" : "Activate"}
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
         </div>
-      ) : (
-        <div className="rounded-2xl bg-white border border-[#c5d7f2] p-5 shadow-2xs overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead>
-              <tr className="border-b border-slate-200 text-xs text-slate-500">
-                <th className="py-2.5 pr-3">Patient</th>
-                <th className="py-2.5 pr-3">Linked Email</th>
-                <th className="py-2.5 pr-3">Attending Doctor</th>
-                <th className="py-2.5 pr-3">Risk</th>
-                <th className="py-2.5 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody>
+      )}
+
+      {activeSection === "approvals" && (
+        <div className="rounded-2xl bg-white border border-[#c5d7f2] p-5 shadow-2xs space-y-4">
+          <h3 className="text-sm font-bold text-[#111c44]">
+            Pending Doctor Approvals
+          </h3>
+          {pendingDoctors.length === 0 ? (
+            <p className="text-sm text-slate-500">
+              No doctors are currently waiting for approval.
+            </p>
+          ) : (
+            <div className="space-y-3">
+              {pendingDoctors.map((doc) => (
+                <div
+                  key={doc._id}
+                  className="rounded-xl border border-[#c5d7f2] p-4 space-y-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="font-bold text-[#111c44]">
+                        {formatDoctorName(doc)}
+                      </div>
+                      <div className="text-xs text-slate-500">
+                        @{doc.username} • {doc.email}
+                        {doc.specialization ? ` • ${doc.specialization}` : ""}
+                        {doc.licenseNumber
+                          ? ` • License: ${doc.licenseNumber}`
+                          : ""}
+                      </div>
+                    </div>
+                    <span className="rounded-full bg-amber-50 text-amber-800 border border-amber-200 px-2.5 py-0.5 text-xs font-semibold">
+                      Pending
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="text"
+                      value={rejectionReasons[doc._id] || ""}
+                      onChange={(e) =>
+                        setRejectionReasons((prev) => ({
+                          ...prev,
+                          [doc._id]: e.target.value,
+                        }))
+                      }
+                      placeholder="Optional rejection reason..."
+                      className="flex-1 min-w-[220px] rounded-xl border border-[#c5d7f2] px-3 py-1.5 text-xs"
+                    />
+                    <button
+                      type="button"
+                      disabled={busyId === doc._id}
+                      onClick={() => handleDoctorApproval(doc._id, "approved")}
+                      className="rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-1.5 text-xs font-semibold cursor-pointer"
+                    >
+                      Approve
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyId === doc._id}
+                      onClick={() => handleDoctorApproval(doc._id, "rejected")}
+                      className="rounded-xl bg-red-600 hover:bg-red-700 text-white px-3.5 py-1.5 text-xs font-semibold cursor-pointer"
+                    >
+                      Reject
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {activeSection === "schedules" && (
+        <div className="rounded-2xl bg-white border border-[#c5d7f2] p-5 shadow-2xs space-y-4">
+          <h3 className="text-sm font-bold text-[#111c44]">
+            Doctor Availability Schedules (Read-Only)
+          </h3>
+
+          {doctorSchedules.length === 0 ? (
+            <p className="text-sm text-slate-500">
+              No doctor schedules found.
+            </p>
+          ) : (
+            <div className="space-y-3">
+              {doctorSchedules.map((doc) => {
+                const slots = Array.isArray(doc.availabilitySchedule)
+                  ? doc.availabilitySchedule
+                  : [];
+                return (
+                  <div
+                    key={doc._id || doc.email || doc.username}
+                    className="rounded-xl border border-[#c5d7f2] p-4 space-y-2.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h4 className="text-sm font-bold text-[#111c44]">
+                          {formatDoctorName(doc)}
+                        </h4>
+                        <p className="text-xs text-slate-500">
+                          {[
+                            doc.username ? `@${doc.username}` : "",
+                            doc.email || "",
+                            doc.specialization || "",
+                            doc.licenseNumber
+                              ? `License: ${doc.licenseNumber}`
+                              : "",
+                          ]
+                            .filter(Boolean)
+                            .join(" • ")}
+                        </p>
+                      </div>
+                      <span className="rounded-full bg-[#eef4fd] text-[#253b8b] border border-[#c5d7f2] px-2.5 py-0.5 text-xs font-semibold">
+                        {doc.doctorApprovalStatus || "approved"}
+                      </span>
+                    </div>
+
+                    {slots.length === 0 ? (
+                      <p className="text-xs text-slate-500">
+                        No availability slots published.
+                      </p>
+                    ) : (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                        {slots.map((slot) => (
+                          <div
+                            key={slot._id || `${slot.day}-${slot.startTime}`}
+                            className="rounded-lg bg-[#f5f9ff] border border-[#c5d7f2] px-3 py-2 text-xs"
+                          >
+                            <div className="font-bold text-[#253b8b]">
+                              {slot.day}
+                            </div>
+                            <div className="text-[#111c44] font-semibold">
+                              {slot.startTime} – {slot.endTime}
+                            </div>
+                            {slot.note && (
+                              <div className="text-slate-600 mt-0.5">
+                                {slot.note}
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {activeSection === "reports" && (
+        <div className="rounded-2xl bg-white border border-[#c5d7f2] p-5 shadow-2xs space-y-3">
+          <h3 className="text-sm font-bold text-[#111c44]">Reports</h3>
+          {reports.length === 0 ? (
+            <p className="text-sm text-slate-500">No reports available.</p>
+          ) : (
+            <div className="space-y-3">
               {reports.map((r) => {
                 const draft = reportDrafts[r._id] || {
                   email: r.email || "",
                   doctorName: r.doctorName || "",
                 };
                 return (
-                  <tr
+                  <div
                     key={r._id}
-                    className="border-b border-slate-100 last:border-none"
+                    className="rounded-xl border border-[#c5d7f2] p-4 flex flex-wrap items-center justify-between gap-3"
                   >
-                    <td className="py-3 pr-3 font-semibold text-[#111c44]">
-                      {r.name || r.patientId || "Report"}
-                    </td>
-                    <td className="py-3 pr-3">
+                    <div className="text-xs">
+                      <div className="font-bold text-[#111c44]">
+                        {r.patientName || r.patientId || "Report"}
+                      </div>
+                      <div className="text-slate-500">
+                        Risk: {r.riskLevel || "N/A"}
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
                       <input
                         type="email"
                         value={draft.email}
@@ -690,10 +887,9 @@ export default function AdminDashboard({
                             [r._id]: { ...draft, email: e.target.value },
                           }))
                         }
-                        className="w-56 rounded-lg border border-[#c5d7f2] px-2.5 py-1.5 text-xs"
+                        placeholder="Patient Email"
+                        className="rounded-lg border border-[#c5d7f2] px-2.5 py-1.5 text-xs"
                       />
-                    </td>
-                    <td className="py-3 pr-3">
                       <input
                         type="text"
                         value={draft.doctorName}
@@ -703,45 +899,23 @@ export default function AdminDashboard({
                             [r._id]: { ...draft, doctorName: e.target.value },
                           }))
                         }
-                        className="w-44 rounded-lg border border-[#c5d7f2] px-2.5 py-1.5 text-xs"
+                        placeholder="Doctor Name"
+                        className="rounded-lg border border-[#c5d7f2] px-2.5 py-1.5 text-xs"
                       />
-                    </td>
-                    <td className="py-3 pr-3 text-xs font-semibold text-slate-700">
-                      {r.riskLabel || r.riskLevel || "—"}
-                    </td>
-                    <td className="py-3 text-right space-x-2 whitespace-nowrap">
                       <button
                         type="button"
                         disabled={busyId === r._id}
-                        onClick={() => handleSaveReportLink(r._id)}
-                        className="rounded-lg bg-[#253b8b] text-white px-3 py-1.5 text-xs font-semibold hover:bg-[#1c2e6e] disabled:opacity-60 cursor-pointer"
+                        onClick={() => handleSaveReport(r._id)}
+                        className="rounded-lg bg-[#253b8b] text-white px-3 py-1.5 text-xs font-semibold cursor-pointer"
                       >
-                        Save Link
+                        Save
                       </button>
-                      <button
-                        type="button"
-                        disabled={busyId === r._id}
-                        onClick={() => handleDeleteReport(r)}
-                        className="rounded-lg border border-red-200 text-red-700 px-3 py-1.5 text-xs font-semibold hover:bg-red-50 disabled:opacity-60 cursor-pointer"
-                      >
-                        Delete
-                      </button>
-                    </td>
-                  </tr>
+                    </div>
+                  </div>
                 );
               })}
-              {!loading && reports.length === 0 && (
-                <tr>
-                  <td
-                    colSpan={5}
-                    className="py-6 text-center text-sm text-slate-500"
-                  >
-                    No reports found.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
+            </div>
+          )}
         </div>
       )}
     </div>

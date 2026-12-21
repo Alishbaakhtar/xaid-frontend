@@ -8,6 +8,65 @@ const USERNAME_MAX = 24;
 const PASSWORD_MIN = 6;
 const PASSWORD_MAX = 32;
 
+const GATE_META = {
+  EMAIL_NOT_VERIFIED: {
+    tone: "amber",
+    title: "Email Verification Required",
+    fallback: "Verify your 6-digit email code before logging in.",
+  },
+  DOCTOR_PENDING_APPROVAL: {
+    tone: "amber",
+    title: "Doctor Approval Pending",
+    fallback:
+      "Your doctor registration is awaiting administrator approval before you can sign in.",
+  },
+  DOCTOR_NOT_APPROVED: {
+    tone: "amber",
+    title: "Doctor Account Not Approved",
+    fallback: "Your doctor account is not yet approved for clinical access.",
+  },
+  DOCTOR_REJECTED: {
+    tone: "red",
+    title: "Doctor Registration Rejected",
+    fallback: "Your doctor registration was rejected by an administrator.",
+  },
+  ACCOUNT_DEACTIVATED: {
+    tone: "red",
+    title: "Account Deactivated",
+    fallback:
+      "This account has been deactivated. Contact an administrator to restore access.",
+  },
+};
+
+function parseGateAlert(err) {
+  const code = err?.code || err?.errorCode || err?.data?.code || "";
+  const rejectionReason =
+    err?.rejectionReason || err?.data?.rejectionReason || "";
+  const preset = GATE_META[code];
+
+  if (preset) {
+    const reasonText =
+      code === "DOCTOR_REJECTED" && rejectionReason
+        ? ` Reason: ${rejectionReason}`
+        : "";
+    return {
+      tone: preset.tone,
+      title: preset.title,
+      message: `${err?.message || preset.fallback}${reasonText}`,
+      code,
+    };
+  }
+
+  return {
+    tone: "red",
+    title: "Sign-in Failed",
+    message:
+      err?.message ||
+      "Unable to sign in right now. Please check your credentials and try again.",
+    code,
+  };
+}
+
 export default function Login({
   onLoginSuccess,
   onBackToHome,
@@ -19,6 +78,7 @@ export default function Login({
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [errors, setErrors] = useState({});
+  const [gateAlert, setGateAlert] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const validateField = (fieldName, rawValue) => {
@@ -82,6 +142,7 @@ export default function Login({
     e.preventDefault();
     if (isSubmitting) return;
 
+    setGateAlert(null);
     if (!validateForm()) return;
 
     setIsSubmitting(true);
@@ -94,11 +155,11 @@ export default function Login({
         });
       }
     } catch (err) {
+      const parsed = parseGateAlert(err);
+      setGateAlert(parsed);
       setErrors((prev) => ({
         ...prev,
-        form:
-          err?.message ||
-          "Unable to sign in right now. Please check your credentials and try again.",
+        form: parsed.message,
       }));
     } finally {
       setIsSubmitting(false);
@@ -172,6 +233,8 @@ export default function Login({
       ),
     },
   ];
+
+  const isAmberGate = gateAlert?.tone === "amber";
 
   return (
     <div className="min-h-screen relative overflow-hidden bg-gradient-to-br from-[#f5f9ff] via-[#e8f0fc] to-[#d6e5fa] text-slate-800 flex flex-col">
@@ -304,13 +367,27 @@ export default function Login({
               </p>
             </div>
 
-            {errors.form && (
+            {gateAlert ? (
               <div
                 role="alert"
-                className="mb-4 rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs font-medium text-red-700"
+                className={`mb-4 rounded-xl border px-3.5 py-2.5 text-xs ${
+                  isAmberGate
+                    ? "bg-amber-50 border-amber-300 text-amber-900"
+                    : "bg-red-50 border-red-200 text-red-700"
+                }`}
               >
-                {errors.form}
+                <div className="font-bold">{gateAlert.title}</div>
+                <div className="mt-0.5 font-medium">{gateAlert.message}</div>
               </div>
+            ) : (
+              errors.form && (
+                <div
+                  role="alert"
+                  className="mb-4 rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs font-medium text-red-700"
+                >
+                  {errors.form}
+                </div>
+              )
             )}
 
             <form onSubmit={handleSubmit} noValidate className="space-y-4">
@@ -342,7 +419,8 @@ export default function Login({
                     onChange={(e) => {
                       const val = e.target.value;
                       setUsername(val);
-                      if (errors.username || errors.form) {
+                      if (errors.username || errors.form || gateAlert) {
+                        setGateAlert(null);
                         setErrors((prev) => ({
                           ...prev,
                           username: "",
@@ -394,7 +472,8 @@ export default function Login({
                     onChange={(e) => {
                       const val = e.target.value;
                       setPassword(val);
-                      if (errors.password || errors.form) {
+                      if (errors.password || errors.form || gateAlert) {
+                        setGateAlert(null);
                         setErrors((prev) => ({
                           ...prev,
                           password: "",

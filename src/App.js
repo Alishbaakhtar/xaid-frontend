@@ -11,6 +11,7 @@ import Settings from "./components/Settings";
 import PatientDataEntry from "./components/PatientDataEntry";
 import PatientPortal from "./components/PatientPortal";
 import AdminDashboard from "./components/AdminDashboard";
+import DoctorScheduleManager from "./components/DoctorScheduleManager";
 
 const API_BASE_URL =
   process.env.REACT_APP_API_URL || "http://localhost:5000";
@@ -29,6 +30,11 @@ function App() {
   const role = user?.role || "Doctor";
   const isPatient = role === "Patient";
   const isAdmin = role === "Admin";
+  const doctorApprovalStatus =
+    user?.doctorApprovalStatus || (role === "Doctor" ? "approved" : "approved");
+  const isApprovedDoctor =
+    role === "Doctor" &&
+    String(doctorApprovalStatus).toLowerCase() === "approved";
 
   const effectiveTab = isPatient
     ? activeTab === "settings"
@@ -40,6 +46,8 @@ function App() {
       : "admin"
     : activeTab === "admin" || activeTab === "reports"
     ? "dashboard"
+    : activeTab === "schedule" && !isApprovedDoctor
+    ? "dashboard"
     : activeTab;
 
   const pageTitles = {
@@ -47,6 +55,7 @@ function App() {
     admin: "Administration Panel",
     reports: "My Reports (Patient Portal)",
     entry: "Patient Data Entry (Module 1)",
+    schedule: "Availability Schedule",
     merging: "2-Dataset Column Merging & EDA",
     xai: "Explainable AI Analysis (Module 3)",
     settings: "Account Settings",
@@ -201,7 +210,13 @@ function App() {
                 setPublicPage("verify-email");
                 return;
               }
-              throw new Error(data.message || "Invalid username or password");
+              const err = new Error(
+                data.message || "Invalid username or password"
+              );
+              err.code = data?.code || data?.errorCode || "";
+              err.rejectionReason = data?.rejectionReason || "";
+              err.data = data;
+              throw err;
             }
 
             if (data?.user && data.user.isEmailVerified === false) {
@@ -248,6 +263,7 @@ function App() {
     <div className="min-h-screen flex bg-[#e8f0fc] text-slate-800">
       <Sidebar
         role={role}
+        doctorApprovalStatus={doctorApprovalStatus}
         activeTab={effectiveTab}
         onNavigate={(tab) => {
           if (isPatient && tab !== "reports" && tab !== "settings") {
@@ -259,6 +275,10 @@ function App() {
             return;
           }
           if (!isAdmin && tab === "admin") {
+            setActiveTab("dashboard");
+            return;
+          }
+          if (tab === "schedule" && !isApprovedDoctor) {
             setActiveTab("dashboard");
             return;
           }
@@ -339,6 +359,11 @@ function App() {
               doctorName={user?.name || user?.username || ""}
               onNavigate={(tab) => setActiveTab(tab)}
               onPatientCreated={() => setDashboardRefreshKey((k) => k + 1)}
+            />
+          ) : effectiveTab === "schedule" ? (
+            <DoctorScheduleManager
+              currentUser={user}
+              apiBaseUrl={API_BASE_URL}
             />
           ) : (
             <div className="bg-white rounded-xl border border-[#c5d7f2] p-6">
