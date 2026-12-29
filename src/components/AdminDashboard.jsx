@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 
 const ROLE_OPTIONS = ["Doctor", "Patient", "Admin"];
+const VALID_SECTIONS = new Set(["users", "approvals", "schedules", "reports"]);
 const STATUS_DISMISS_MS = 4000;
 const ERROR_DISMISS_MS = 6000;
 
@@ -25,8 +26,25 @@ function normalizeSchedulesResponse(data) {
 export default function AdminDashboard({
   currentUser,
   apiBaseUrl = process.env.REACT_APP_API_URL || "http://localhost:5000",
+  activeSection: controlledSection,
+  onSectionChange,
+  onPendingCountChange,
 }) {
-  const [activeSection, setActiveSection] = useState("users");
+  const [internalSection, setInternalSection] = useState("users");
+  const isSectionControlled =
+    typeof controlledSection === "string" && VALID_SECTIONS.has(controlledSection);
+  const activeSection = isSectionControlled ? controlledSection : internalSection;
+
+  const setActiveSection = (section) => {
+    if (!VALID_SECTIONS.has(section)) return;
+    if (!isSectionControlled) {
+      setInternalSection(section);
+    }
+    if (typeof onSectionChange === "function") {
+      onSectionChange(section);
+    }
+  };
+
   const [users, setUsers] = useState([]);
   const [reports, setReports] = useState([]);
   const [doctorSchedules, setDoctorSchedules] = useState([]);
@@ -152,6 +170,12 @@ export default function AdminDashboard({
       ),
     [users]
   );
+
+  useEffect(() => {
+    if (typeof onPendingCountChange === "function") {
+      onPendingCountChange(pendingDoctors.length);
+    }
+  }, [pendingDoctors.length, onPendingCountChange]);
 
   const stats = useMemo(() => {
     const doctorCount = users.filter((u) => u.role === "Doctor").length;
@@ -437,27 +461,32 @@ export default function AdminDashboard({
         </div>
       )}
 
-      <div className="flex flex-wrap gap-2">
-        {[
-          { id: "users", label: "User Management" },
-          { id: "approvals", label: `Doctor Approvals (${pendingDoctors.length})` },
-          { id: "schedules", label: "Doctor Schedules" },
-          { id: "reports", label: "Reports" },
-        ].map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            onClick={() => setActiveSection(tab.id)}
-            className={`px-4 py-2 rounded-xl text-xs font-semibold border cursor-pointer transition ${
-              activeSection === tab.id
-                ? "bg-[#253b8b] text-white border-[#253b8b]"
-                : "bg-white text-slate-700 border-[#c5d7f2] hover:bg-[#f5f9ff]"
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </div>
+      {!isSectionControlled && (
+        <div className="flex flex-wrap gap-2">
+          {[
+            { id: "users", label: "User Management" },
+            {
+              id: "approvals",
+              label: `Doctor Approvals (${pendingDoctors.length})`,
+            },
+            { id: "schedules", label: "Doctor Schedules" },
+            { id: "reports", label: "Reports" },
+          ].map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveSection(tab.id)}
+              className={`px-4 py-2 rounded-xl text-xs font-semibold border cursor-pointer transition ${
+                activeSection === tab.id
+                  ? "bg-[#253b8b] text-white border-[#253b8b]"
+                  : "bg-white text-slate-700 border-[#c5d7f2] hover:bg-[#f5f9ff]"
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      )}
 
       {activeSection === "users" && (
         <div className="rounded-2xl bg-white border border-[#c5d7f2] p-5 shadow-2xs space-y-4">
